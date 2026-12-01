@@ -16,6 +16,7 @@ from app.ui.pages.inventory_page import InventoryPage
 from app.ui.pages.fixed_assets_page import FixedAssetsPage
 from app.ui.pages.fs_preview_page import FSPreviewPage
 from app.ui.pages.notes_disclosures_page import NotesDisclosuresPage
+from app.ui.pages.as_disclosures_page import ASDisclosuresPage
 from app.ui.pages.validation_page import ValidationPage
 from app.ui.pages.reports_export_page import ReportsExportPage
 from app.ui.pages.backup_restore_page import BackupRestorePage
@@ -62,6 +63,7 @@ class MainWindow(QMainWindow):
             "fixed_assets": FixedAssetsPage(ctx),
             "fs_preview": FSPreviewPage(ctx),
             "notes_disclosures": NotesDisclosuresPage(ctx),
+            "as_disclosures": ASDisclosuresPage(ctx),
             "validation": ValidationPage(ctx),
             "reports_export": ReportsExportPage(ctx),
             "backup_restore": BackupRestorePage(ctx),
@@ -79,6 +81,7 @@ class MainWindow(QMainWindow):
             ("fixed_assets", "Property, Plant and Equipments"),
             ("fs_preview", "Financial Statements"),
             ("notes_disclosures", "Notes to Accounts"),
+            ("as_disclosures", "AS Disclosures (AS 1–29)"),
             ("validation", "Validation & Review"),
             ("reports_export", "Reports & Export"),
             ("backup_restore", "Backup & Restore"),

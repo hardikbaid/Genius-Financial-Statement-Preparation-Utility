@@ -13,8 +13,10 @@ from reportlab.platypus import (
     Table,
     TableStyle,
     PageBreak,
+    KeepTogether,
 )
 from app.utils.decimal_utils import UNIT_LABELS, format_indian_number, to_decimal, ZERO
+from app.utils.date_utils import format_date_dmy
 from app.engine.icai_note_mapper import strip_note_prefix
 
 
@@ -120,8 +122,8 @@ def export_financial_statements_pdf(
 
     def _build_signature_block() -> Table:
         place_str = (auditor.get("place_of_signing", "") if auditor else "") or ""
-        aud_date = (auditor.get("date_of_signing", "") if auditor else "") or ""
-        fs_date = entity_info.get("date_of_fs", "") or aud_date
+        aud_date = format_date_dmy((auditor.get("date_of_signing", "") if auditor else "") or "")
+        fs_date = format_date_dmy(entity_info.get("date_of_fs", "") or aud_date)
 
         if auditor and (auditor.get("firm_name") or auditor.get("ca_name")):
             auditor_block = (
@@ -186,21 +188,24 @@ def export_financial_statements_pdf(
     if "BS" in sections:
         bs = fs_result["balance_sheet"]
         story.append(Paragraph(entity_name.upper(), style_title))
-        story.append(Paragraph(f"BALANCE SHEET AS AT {fy_info.get('end_date', '')}  {unit_label}", style_sub))
+        story.append(Paragraph(f"BALANCE SHEET AS AT {format_date_dmy(fy_info.get('end_date', ''))}  {unit_label}", style_sub))
 
         cols = ["Particulars", "Note", f"As at {fy_label}"]
         if comparatives:
             cols.append(f"As at {prev_fy}")
         data = [cols]
         bold_rows: set[int] = set()
+        grand_total_rows: set[int] = set()
         bs_cell = ParagraphStyle("BS_Cell", parent=styles["Normal"], fontSize=max(7.5, font_size - 0.5), leading=max(9, font_size + 0.5))
         bs_cell_b = ParagraphStyle("BS_CellB", parent=bs_cell, fontName="Helvetica-Bold")
 
-        def _add_bs_row(label: str, note: str, cy: Any, py: Any, is_bold: bool = False):
+        def _add_bs_row(label: str, note: str, cy: Any, py: Any, is_bold: bool = False, is_grand_total: bool = False):
             r = [Paragraph(label, bs_cell_b if is_bold else bs_cell), note, fmt(cy)]
             if comparatives:
                 r.append(fmt(py))
-            if is_bold:
+            if is_grand_total:
+                grand_total_rows.add(len(data))
+            elif is_bold:
                 bold_rows.add(len(data))
             data.append(r)
 
@@ -233,7 +238,7 @@ def export_financial_statements_pdf(
             _add_bs_group(bs["current_liabilities"])
             _add_bs_row("Total Current Liabilities", "", bs["cl_total"]["cy"], bs["cl_total"]["py"], True)
 
-        _add_bs_row("TOTAL", "", bs["total_liabilities"]["cy"], bs["total_liabilities"]["py"], True)
+        _add_bs_row("TOTAL", "", bs["total_liabilities"]["cy"], bs["total_liabilities"]["py"], True, is_grand_total=True)
 
         _add_bs_row("II. ASSETS", "", None, None, True)
         if _is_nonzero(bs["nca_total"]["cy"], bs["nca_total"]["py"]):
@@ -246,10 +251,21 @@ def export_financial_statements_pdf(
             _add_bs_group(bs["current_assets"])
             _add_bs_row("Total Current Assets", "", bs["ca_total"]["cy"], bs["ca_total"]["py"], True)
 
-        _add_bs_row("TOTAL", "", bs["total_assets"]["cy"], bs["total_assets"]["py"], True)
+        _add_bs_row("TOTAL", "", bs["total_assets"]["cy"], bs["total_assets"]["py"], True, is_grand_total=True)
 
         widths = [avail_w * 0.54, avail_w * 0.10, avail_w * 0.18, avail_w * 0.18] if comparatives else [avail_w * 0.68, avail_w * 0.12, avail_w * 0.20]
-        story.append(_std_table(data, widths, bold_rows, tbl_font_size=max(7.5, font_size - 0.5), vpad=2.0))
+        bs_tbl = _std_table(data, widths, bold_rows, tbl_font_size=max(7.5, font_size - 0.5), vpad=2.0)
+        if grand_total_rows:
+            gt_style = []
+            for gr in grand_total_rows:
+                gt_style.extend([
+                    ("FONTNAME", (0, gr), (-1, gr), "Helvetica-Bold"),
+                    ("BACKGROUND", (0, gr), (-1, gr), colors.HexColor("#DBEAFE")),
+                    ("LINEABOVE", (0, gr), (-1, gr), 1.0, colors.HexColor("#1B2A4A")),
+                    ("LINEBELOW", (0, gr), (-1, gr), 1.5, colors.HexColor("#1B2A4A")),
+                ])
+            bs_tbl.setStyle(TableStyle(gt_style))
+        story.append(bs_tbl)
         story.append(Spacer(1, 3.5 * mm))
         story.append(_build_signature_block())
         story.append(PageBreak())
@@ -258,7 +274,7 @@ def export_financial_statements_pdf(
     if "PL" in sections:
         pl = fs_result["profit_and_loss"]
         story.append(Paragraph(entity_name.upper(), style_title))
-        story.append(Paragraph(f"STATEMENT OF PROFIT AND LOSS FOR THE YEAR ENDED {fy_info.get('end_date', '')}  {unit_label}", style_sub))
+        story.append(Paragraph(f"STATEMENT OF PROFIT AND LOSS FOR THE YEAR ENDED {format_date_dmy(fy_info.get('end_date', ''))}  {unit_label}", style_sub))
 
         cols = ["Particulars", "Note", f"FY {fy_label}"]
         if comparatives:
@@ -315,7 +331,7 @@ def export_financial_statements_pdf(
         story.append(Paragraph(f"{entity_name.upper()} — NOTES TO ACCOUNTS ({fy_label})", style_title))
         story.append(Spacer(1, 3 * mm))
 
-        for new_k, orig_k, nobj in active_notes:
+        for idx_n, (new_k, orig_k, nobj) in enumerate(active_notes):
             if orig_k == "1":
                 story.append(Paragraph(nobj["title"], style_sec))
                 story.append(Paragraph(
@@ -332,10 +348,12 @@ def export_financial_statements_pdf(
                 if nobj.get("msme_note"):
                     story.append(Paragraph(f"<b>MSME Status:</b> {nobj['msme_note']}", style_note))
             elif orig_k == "3":
+                if idx_n > 0:
+                    story.append(PageBreak())
                 story.append(Paragraph(nobj["title"], style_sec))
                 if nobj["partners"]:
-                    start_dt = fy_info.get("start_date", "1st April 20XX")
-                    end_dt = fy_info.get("end_date", "31st March 20XX")
+                    start_dt = format_date_dmy(fy_info.get("start_date", "1st April 20XX"))
+                    end_dt = format_date_dmy(fy_info.get("end_date", "31st March 20XX"))
                     story.append(Paragraph(f"<b>{new_k}a Owners'/Partners' Capital Account</b>", style_note))
                     n3_hdr_s = ParagraphStyle("N3_Hdr", parent=style_hdr, fontSize=6.5, leading=7.5)
                     n3_cell_s = ParagraphStyle("N3_Cell", parent=style_cell, fontSize=6.8, leading=8)
@@ -373,7 +391,17 @@ def export_financial_statements_pdf(
                             fmt(op), fmt(intro), fmt(rem), fmt(intr), fmt(wd), fmt(prof), fmt(cl),
                         ])
                     pdata.append(["", "Total", "", fmt(tot_open), fmt(tot_intro), fmt(tot_rem), fmt(tot_int), fmt(tot_wd), fmt(tot_prof), fmt(tot_close)])
-                    pdata.append(["", "Previous Year (PY)", "", "-", "-", "-", "-", "-", "-", fmt(tot_py_close)])
+                    py_sum = nobj.get("py_summary", {})
+                    pdata.append([
+                        "", "Previous Year (PY)", "",
+                        fmt(py_sum.get("opening", ZERO)),
+                        fmt(py_sum.get("capital_introduced", ZERO)),
+                        fmt(py_sum.get("remuneration", ZERO)),
+                        fmt(py_sum.get("interest", ZERO)),
+                        fmt(py_sum.get("withdrawals", ZERO)),
+                        fmt(py_sum.get("share_of_profit", ZERO)),
+                        fmt(py_sum.get("closing", tot_py_close)),
+                    ])
                     pw = [
                         avail_w * 0.04, avail_w * 0.13, avail_w * 0.06,
                         avail_w * 0.125, avail_w * 0.105, avail_w * 0.095,
@@ -381,26 +409,49 @@ def export_financial_statements_pdf(
                     ]
                     story.append(_std_table(pdata, pw, {len(pdata) - 2, len(pdata) - 1}, tbl_font_size=6.8, vpad=2.5, hpad=2))
                     story.append(Spacer(1, 3 * mm))
+                if idx_n < len(active_notes) - 1:
+                    story.append(PageBreak())
             elif orig_k == "11":
-                story.append(Paragraph(nobj["title"], style_sec))
+                n11_flow: list[Any] = [Paragraph(nobj["title"], style_sec)]
                 sched = nobj["schedule"]
                 n11_hdr_s = ParagraphStyle("N11_Hdr", parent=style_hdr, fontSize=7, leading=8)
                 n11_cell_s = ParagraphStyle("N11_Cell", parent=style_cell, fontSize=7.2, leading=8.5)
                 for sec_lbl, bucket in [("Tangible Assets", sched["tangible_by_class"]), ("Intangible Assets", sched["intangible_by_class"])]:
                     if bucket:
-                        hdr_11 = [Paragraph(h, n11_hdr_s) for h in [f"{sec_lbl} Class", "Open GB", "Additions", "Disposals", "Close GB", "Open Dep", "CY Dep", "Close Dep", "Net Block"]]
+                        hdr_11 = [Paragraph(h, n11_hdr_s) for h in [
+                            f"{sec_lbl} Class", "Open GB", "Additions", "Disposals", "Close GB",
+                            "Open Dep", "CY Dep", "Close Dep", "Net Block (Current Year)", "Net Block (Previous Year)",
+                        ]]
                         ndata = [hdr_11]
+                        t_ogb = t_add = t_disp = t_cgb = t_odep = t_cdep = t_cldep = t_nb_cy = t_nb_py = ZERO
                         for cls_name, vals in bucket.items():
+                            ogb = to_decimal(vals["opening_gross_block"])
+                            add = to_decimal(vals["additions"])
+                            disp = to_decimal(vals["disposals"])
+                            cgb = to_decimal(vals["closing_gross_block"])
+                            odep = to_decimal(vals["opening_acc_dep"])
+                            cdep = to_decimal(vals["current_year_dep"])
+                            cldep = to_decimal(vals["closing_acc_dep"])
+                            nb_cy = cgb - cldep
+                            nb_py = ogb - odep
+                            t_ogb += ogb; t_add += add; t_disp += disp; t_cgb += cgb
+                            t_odep += odep; t_cdep += cdep; t_cldep += cldep
+                            t_nb_cy += nb_cy; t_nb_py += nb_py
                             ndata.append([
-                                Paragraph(cls_name, n11_cell_s), fmt(vals["opening_gross_block"]), fmt(vals["additions"]),
-                                fmt(vals["disposals"]), fmt(vals["closing_gross_block"]),
-                                fmt(vals["opening_acc_dep"]), fmt(vals["current_year_dep"]),
-                                fmt(vals["closing_acc_dep"]), fmt(vals["closing_net_block"]),
+                                Paragraph(cls_name, n11_cell_s), fmt(ogb), fmt(add),
+                                fmt(disp), fmt(cgb),
+                                fmt(odep), fmt(cdep),
+                                fmt(cldep), fmt(nb_cy), fmt(nb_py),
                             ])
-                        nw = [avail_w * 0.18] + [avail_w * 0.1025] * 8
-                        # Do not put row 0 in bold_rows so header keeps dark navy theme
-                        story.append(_std_table(ndata, nw, None, tbl_font_size=7.2, vpad=2.5, hpad=2.5))
-                        story.append(Spacer(1, 2 * mm))
+                        ndata.append([
+                            Paragraph("<b>Total</b>", n11_cell_s),
+                            fmt(t_ogb), fmt(t_add), fmt(t_disp), fmt(t_cgb),
+                            fmt(t_odep), fmt(t_cdep), fmt(t_cldep), fmt(t_nb_cy), fmt(t_nb_py),
+                        ])
+                        nw = [avail_w * 0.16] + [avail_w * 0.0933] * 9
+                        # Only bold the Total row so header keeps dark navy theme
+                        n11_flow.append(_std_table(ndata, nw, {len(ndata) - 1}, tbl_font_size=6.8, vpad=2.5, hpad=2.0))
+                        n11_flow.append(Spacer(1, 2 * mm))
                 cwip = nobj.get("cwip_schedule", {})
                 cwip_data = [
                     ["Capital Work in Progress", f"As at {fy_label}"] + ([f"As at {prev_fy}"] if comparatives else []),
@@ -410,10 +461,10 @@ def export_financial_statements_pdf(
                     ["Closing Balance", fmt(cwip.get("closing_cy"))] + ([fmt(cwip.get("closing_py"))] if comparatives else []),
                 ]
                 cwip_w = [avail_w * 0.60, avail_w * 0.20, avail_w * 0.20] if comparatives else [avail_w * 0.75, avail_w * 0.25]
-                story.append(_std_table(cwip_data, cwip_w, {4}))
-                story.append(Spacer(1, 2 * mm))
+                n11_flow.append(_std_table(cwip_data, cwip_w, {4}))
+                n11_flow.append(Spacer(1, 2 * mm))
+                story.append(KeepTogether(n11_flow))
             elif orig_k == "4":
-                story.append(Paragraph(nobj["title"], style_sec))
                 ndata = [["Particulars", f"FY {fy_label}"] + ([f"FY {prev_fy}"] if comparatives else [])]
                 for x in nobj["rows"]:
                     row = [Paragraph(strip_note_prefix(x["label"]), style_cell), fmt(x["cy"])]
@@ -423,9 +474,9 @@ def export_financial_statements_pdf(
                 tot_row = ["Total", fmt(nobj["total"]["cy"])] + ([fmt(nobj["total"]["py"])] if comparatives else [])
                 ndata.append(tot_row)
                 nw = [avail_w * 0.60, avail_w * 0.20, avail_w * 0.20] if comparatives else [avail_w * 0.75, avail_w * 0.25]
-                story.append(_std_table(ndata, nw, {len(ndata) - 1}))
+                story.append(KeepTogether([Paragraph(nobj["title"], style_sec), _std_table(ndata, nw, {len(ndata) - 1})]))
             else:
-                story.append(Paragraph(nobj.get("title", f"NOTE {new_k}"), style_sec))
+                note_title_p = Paragraph(nobj.get("title", f"NOTE {new_k}"), style_sec)
                 note_rows = nobj.get("rows") or [{"label": l["ledger_name"], "cy": l["cy"], "py": l["py"]} for l in nobj.get("lines", [])]
                 if note_rows:
                     ndata = [["Particulars", f"FY {fy_label}"] + ([f"FY {prev_fy}"] if comparatives else [])]
@@ -441,7 +492,49 @@ def export_financial_statements_pdf(
                     tot_row = ["Total", fmt(tot_cy)] + ([fmt(tot_py)] if comparatives else [])
                     ndata.append(tot_row)
                     nw = [avail_w * 0.60, avail_w * 0.20, avail_w * 0.20] if comparatives else [avail_w * 0.75, avail_w * 0.25]
-                    story.append(_std_table(ndata, nw, {len(ndata) - 1}))
+                    story.append(KeepTogether([note_title_p, _std_table(ndata, nw, {len(ndata) - 1})]))
+                else:
+                    story.append(note_title_p)
+
+            if orig_k != "3" and idx_n < len(active_notes) - 1:
+                if active_notes[idx_n + 1][1] != "3":
+                    story.append(Spacer(1, 5 * mm))
+
+        # AS 1 to AS 29 Disclosures (form part of Notes, placed after Notes and before Annexures)
+        as_discs = fs_result.get("as_disclosures", [])
+        if as_discs:
+            as_hdr = ["AS", "Accounting Standard", f"FY {fy_label}"]
+            if comparatives:
+                as_hdr.append(f"FY {prev_fy}")
+            as_data = [as_hdr]
+            for ad in as_discs:
+                cy_parts = []
+                if str(ad.get("disclosure_text_cy", "")).strip():
+                    cy_parts.append(str(ad["disclosure_text_cy"]).strip())
+                if to_decimal(ad.get("cy_amount", "0.00")) != ZERO:
+                    cy_parts.append(f"Amount: {fmt(ad['cy_amount'])}")
+                cy_cell_txt = "<br/>".join(cy_parts) if cy_parts else "-"
+
+                row = [
+                    Paragraph(f"<b>{ad['as_code']}</b>", style_cell),
+                    Paragraph(ad["as_name"], style_cell),
+                    Paragraph(cy_cell_txt, style_cell),
+                ]
+                if comparatives:
+                    py_parts = []
+                    if str(ad.get("disclosure_text_py", "")).strip():
+                        py_parts.append(str(ad["disclosure_text_py"]).strip())
+                    if to_decimal(ad.get("py_amount", "0.00")) != ZERO:
+                        py_parts.append(f"Amount: {fmt(ad['py_amount'])}")
+                    py_cell_txt = "<br/>".join(py_parts) if py_parts else "-"
+                    row.append(Paragraph(py_cell_txt, style_cell))
+                as_data.append(row)
+            as_w = [avail_w * 0.10, avail_w * 0.28, avail_w * 0.31, avail_w * 0.31] if comparatives else [avail_w * 0.12, avail_w * 0.34, avail_w * 0.54]
+            story.append(KeepTogether([
+                Spacer(1, 5 * mm),
+                Paragraph("ACCOUNTING STANDARDS DISCLOSURES (AS 1 TO AS 29)", style_sec),
+                _std_table(as_data, as_w),
+            ]))
 
         story.append(Spacer(1, 6 * mm))
         story.append(_build_signature_block())
@@ -464,18 +557,36 @@ def export_financial_statements_pdf(
         story.append(Paragraph(f"{entity_name.upper()} — ANNEXURES TO FINANCIAL STATEMENTS ({fy_label})", style_title))
         story.append(Spacer(1, 4 * mm))
         for anx in annexures:
-            story.append(Paragraph(anx["title"], style_sec))
             adata = [["Ledger / Particulars", f"FY {fy_label}"] + ([f"FY {prev_fy}"] if comparatives else [])]
-            for ln in anx["lines"]:
-                row = [Paragraph(ln["ledger_name"], style_cell), fmt(ln["cy"])]
-                if comparatives:
-                    row.append(fmt(ln["py"]))
-                adata.append(row)
+            anx_bold_rows: set[int] = set()
+            groups = anx.get("groups") or [{"header": "", "lines": anx["lines"], "subtotal_cy": anx["total_cy"], "subtotal_py": anx["total_py"]}]
+            for grp in groups:
+                if grp.get("header"):
+                    anx_bold_rows.add(len(adata))
+                    gh_row = [Paragraph(f"<b>{grp['header']}</b>", style_cell_bold), ""]
+                    if comparatives:
+                        gh_row.append("")
+                    adata.append(gh_row)
+                for ln in grp["lines"]:
+                    row = [Paragraph(f"  {ln['ledger_name']}", style_cell), fmt(ln["cy"])]
+                    if comparatives:
+                        row.append(fmt(ln["py"]))
+                    adata.append(row)
+                if grp.get("header"):
+                    anx_bold_rows.add(len(adata))
+                    sub_row = [Paragraph(f"<b>Sub-total ({grp['header']})</b>", style_cell_bold), fmt(grp["subtotal_cy"])]
+                    if comparatives:
+                        sub_row.append(fmt(grp["subtotal_py"]))
+                    adata.append(sub_row)
+            anx_bold_rows.add(len(adata))
             tot_row = ["Total", fmt(anx["total_cy"])] + ([fmt(anx["total_py"])] if comparatives else [])
             adata.append(tot_row)
             aw = [avail_w * 0.60, avail_w * 0.20, avail_w * 0.20] if comparatives else [avail_w * 0.75, avail_w * 0.25]
-            story.append(_std_table(adata, aw, {len(adata) - 1}))
-            story.append(Spacer(1, 3 * mm))
+            story.append(KeepTogether([
+                Paragraph(anx["title"], style_sec),
+                _std_table(adata, aw, anx_bold_rows),
+                Spacer(1, 3 * mm),
+            ]))
 
     doc.build(story, onFirstPage=_draw_footer_only, onLaterPages=_draw_footer_only)
     return output_path

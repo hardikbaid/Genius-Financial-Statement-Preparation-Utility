@@ -1,7 +1,7 @@
 """Notes, Accounting Policies, Disclosures, AS Applicability & Cash Flow Page (Sections 12–15)."""
 import json
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QTabWidget,
     QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QTextEdit,
     QFormLayout, QLineEdit, QCheckBox, QGroupBox, QComboBox,
 )
@@ -103,22 +103,51 @@ class NotesDisclosuresPage(QWidget):
         t3l.addWidget(self.tbl_as, 1)
         self.tabs.addTab(t3, "AS Applicability (1 Apr 2024)")
 
-        # Tab 4: Cash Flow Inputs
+        # Tab 4: Cash Flow Inputs (CY & PY)
         t4 = QWidget()
-        fcf = QFormLayout(t4)
+        t4l = QVBoxLayout(t4)
         self.chk_cf_app = QCheckBox("Cash Flow Statement Applicable")
         self.chk_cf_app.setChecked(True)
         self.chk_cf_ex = QCheckBox("AS 3 MSME Exemption Availed (Skip Cash Flow)")
+        t4l.addWidget(self.chk_cf_app)
+        t4l.addWidget(self.chk_cf_ex)
+
+        cf_grid = QGridLayout()
+        cf_grid.setSpacing(8)
+        lbl_p = QLabel("<b>Particulars</b>")
+        lbl_cy = QLabel("<b>Current Year (CY)</b>")
+        lbl_py = QLabel("<b>Previous Year (PY)</b>")
+        cf_grid.addWidget(lbl_p, 0, 0)
+        cf_grid.addWidget(lbl_cy, 0, 1)
+        cf_grid.addWidget(lbl_py, 0, 2)
+
         self.ed_cf_tax_cy = QLineEdit("0.00")
+        self.ed_cf_tax_py = QLineEdit("0.00")
+        self.ed_cf_noncash_cy = QLineEdit("0.00")
+        self.ed_cf_noncash_py = QLineEdit("0.00")
         self.ed_cf_inv_cy = QLineEdit("0.00")
+        self.ed_cf_inv_py = QLineEdit("0.00")
         self.ed_cf_fin_cy = QLineEdit("0.00")
+        self.ed_cf_fin_py = QLineEdit("0.00")
         self.ed_cf_open_cash = QLineEdit("0.00")
-        fcf.addRow("", self.chk_cf_app)
-        fcf.addRow("", self.chk_cf_ex)
-        fcf.addRow("Direct Taxes Paid (CY):", self.ed_cf_tax_cy)
-        fcf.addRow("Other Investing Cash Flows (CY):", self.ed_cf_inv_cy)
-        fcf.addRow("Other Financing Cash Flows (CY):", self.ed_cf_fin_cy)
-        fcf.addRow("Opening Cash & Cash Equivalents (CY):", self.ed_cf_open_cash)
+        self.ed_cf_open_cash_py = QLineEdit("0.00")
+
+        cf_rows = [
+            ("Direct Taxes Paid:", self.ed_cf_tax_cy, self.ed_cf_tax_py),
+            ("Other Non-cash Items:", self.ed_cf_noncash_cy, self.ed_cf_noncash_py),
+            ("Other Investing Cash Flows:", self.ed_cf_inv_cy, self.ed_cf_inv_py),
+            ("Other Financing Cash Flows:", self.ed_cf_fin_cy, self.ed_cf_fin_py),
+            ("Opening Cash & Cash Equivalents:", self.ed_cf_open_cash, self.ed_cf_open_cash_py),
+        ]
+        for row_i, (lbl_txt, ed_cy, ed_py) in enumerate(cf_rows, start=1):
+            cf_grid.addWidget(QLabel(lbl_txt), row_i, 0)
+            cf_grid.addWidget(ed_cy, row_i, 1)
+            cf_grid.addWidget(ed_py, row_i, 2)
+        cf_grid.setColumnStretch(0, 2)
+        cf_grid.setColumnStretch(1, 1)
+        cf_grid.setColumnStretch(2, 1)
+        t4l.addLayout(cf_grid)
+        t4l.addStretch()
         self.tabs.addTab(t4, "Cash Flow Inputs (AS 3)")
 
     def _add_disclosure_row(self, item: dict | None = None):
@@ -182,9 +211,15 @@ class NotesDisclosuresPage(QWidget):
         self.chk_cf_app.setChecked(bool(cf.get("is_applicable", 1)))
         self.chk_cf_ex.setChecked(bool(cf.get("exemption_availed", 0)))
         self.ed_cf_tax_cy.setText(str(cf.get("taxes_paid_cy", "0.00")))
+        self.ed_cf_tax_py.setText(str(cf.get("taxes_paid_py", "0.00")))
+        self.ed_cf_noncash_cy.setText(str(cf.get("non_cash_other_cy", "0.00")))
+        self.ed_cf_noncash_py.setText(str(cf.get("non_cash_other_py", "0.00")))
         self.ed_cf_inv_cy.setText(str(cf.get("investing_other_cy", "0.00")))
+        self.ed_cf_inv_py.setText(str(cf.get("investing_other_py", "0.00")))
         self.ed_cf_fin_cy.setText(str(cf.get("financing_other_cy", "0.00")))
+        self.ed_cf_fin_py.setText(str(cf.get("financing_other_py", "0.00")))
         self.ed_cf_open_cash.setText(str(cf.get("opening_cash_cy", "0.00")))
+        self.ed_cf_open_cash_py.setText(str(cf.get("opening_cash_py", "0.00")))
 
     def _evaluate_msme(self):
         res = assess_msme_status(
@@ -255,8 +290,15 @@ class NotesDisclosuresPage(QWidget):
             "is_applicable": self.chk_cf_app.isChecked(),
             "exemption_availed": self.chk_cf_ex.isChecked(),
             "taxes_paid_cy": self.ed_cf_tax_cy.text(),
+            "taxes_paid_py": self.ed_cf_tax_py.text(),
+            "non_cash_other_cy": self.ed_cf_noncash_cy.text(),
+            "non_cash_other_py": self.ed_cf_noncash_py.text(),
             "investing_other_cy": self.ed_cf_inv_cy.text(),
+            "investing_other_py": self.ed_cf_inv_py.text(),
             "financing_other_cy": self.ed_cf_fin_cy.text(),
+            "financing_other_py": self.ed_cf_fin_py.text(),
             "opening_cash_cy": self.ed_cf_open_cash.text(),
+            "opening_cash_py": self.ed_cf_open_cash_py.text(),
         })
+        self.ctx.compute_fs()
         QMessageBox.information(self, "Saved", "Notes, Policies, Disclosures, AS Applicability & Cash Flow inputs saved.")

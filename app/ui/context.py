@@ -49,6 +49,8 @@ class AppContext:
         cwip_schedule = self.repo.get_cwip_schedule(fy_id)
         policies = self.repo.get_accounting_policies(fy_id)
         disclosures = self.repo.get_disclosures(fy_id)
+        as_disclosures = self.repo.get_active_as_disclosures(fy_id)
+        note3_py = self.repo.get_note3_py_figures(fy_id) or {}
         as_app = self.repo.get_as_applicability(fy_id) or {}
         cf_inputs = self.repo.get_cash_flow_inputs(fy_id) or {}
 
@@ -64,6 +66,8 @@ class AppContext:
             disclosures=disclosures,
             as_app=as_app,
             cwip_schedule=cwip_schedule,
+            as_disclosures=as_disclosures,
+            note3_py=note3_py,
         )
         fs_result = engine.generate()
         cf_result = compute_cash_flow(fs_result, cf_inputs)
@@ -88,5 +92,6 @@ class AppContext:
             "fs_result": fs_result,
             "cash_flow": cf_result,
             "disclosures": disclosures,
+            "as_disclosures": fs_result.get("as_disclosures", []),
             "validation_issues": issues,
         }

@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (
 )
 from app.models.enums import EntityType
 from app.ui.context import AppContext
+from app.utils.date_utils import format_date_dmy
 
 
 class EditClientDialog(QDialog):
@@ -45,8 +46,8 @@ class EditFYDialog(QDialog):
         lay = QFormLayout(self)
 
         self.ed_fy_label = QLineEdit(fy.get("fy_label", ""))
-        self.ed_start = QLineEdit(fy.get("start_date", ""))
-        self.ed_end = QLineEdit(fy.get("end_date", ""))
+        self.ed_start = QLineEdit(format_date_dmy(fy.get("start_date", "")))
+        self.ed_end = QLineEdit(format_date_dmy(fy.get("end_date", "")))
         self.ed_prev_fy = QLineEdit(fy.get("previous_fy_label", ""))
         self.chk_first_fs = QCheckBox("First Financial Statement (Disable Comparatives)")
         self.chk_first_fs.setChecked(bool(fy.get("is_first_fs")))
@@ -119,8 +120,8 @@ class ClientMasterPage(QWidget):
         client_sel_row.addWidget(btn_del_client)
 
         self.ed_fy_label = QLineEdit("2025-26")
-        self.ed_start = QLineEdit("2025-04-01")
-        self.ed_end = QLineEdit("2026-03-31")
+        self.ed_start = QLineEdit("01-04-2025")
+        self.ed_end = QLineEdit("31-03-2026")
         self.ed_prev_fy = QLineEdit("2024-25")
         self.chk_first_fs = QCheckBox("First Financial Statement (Disable Comparatives)")
         self.cb_carry_from = QComboBox()

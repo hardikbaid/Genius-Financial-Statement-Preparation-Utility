@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 )
 from app.models.enums import EntityType, TERMINOLOGY_OPTIONS, REPORTING_UNITS, ENTITY_TERMINOLOGY_DEFAULTS
 from app.utils.decimal_utils import ZERO, to_decimal
+from app.utils.date_utils import format_date_dmy
 from app.ui.context import AppContext
 
 
@@ -115,11 +116,11 @@ class EntityInfoPage(QWidget):
         btn_row.addWidget(self.lbl_psr_status)
         tb_lay.addLayout(btn_row)
 
-        self.tbl_partners = QTableWidget(0, 14)
+        self.tbl_partners = QTableWidget(0, 15)
         self.tbl_partners.setHorizontalHeaderLabels([
             "Sr.", "Name", "Designation", "PAN", "Address", "PSR (%)",
             "Cap Open", "Cur Open", "Cap Intro", "Withdrawals",
-            "Remuneration", "Int. on Cap", "Cap Close", "Cur Close",
+            "Remuneration", "Int. on Cap", "Cap Close", "Cur Close", "Prev Cap Close",
         ])
         self.tbl_partners.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.tbl_partners.itemChanged.connect(self._update_psr_label)
@@ -177,7 +178,7 @@ class EntityInfoPage(QWidget):
     def _add_partner_row(self):
         r = self.tbl_partners.rowCount()
         self.tbl_partners.insertRow(r)
-        defaults = [str(r + 1), "", "Partner", "", "", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00"]
+        defaults = [str(r + 1), "", "Partner", "", "", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00"]
         for c, val in enumerate(defaults):
             self.tbl_partners.setItem(r, c, QTableWidgetItem(val))
 
@@ -221,8 +222,8 @@ class EntityInfoPage(QWidget):
         self.ed_activity.setText(info.get("principal_activity", ""))
         self.ed_email.setText(info.get("email", ""))
         self.ed_contact.setText(info.get("contact_number", ""))
-        self.ed_commencement.setText(info.get("date_of_commencement", ""))
-        self.ed_date_fs.setText(info.get("date_of_fs", ""))
+        self.ed_commencement.setText(format_date_dmy(info.get("date_of_commencement", "")))
+        self.ed_date_fs.setText(format_date_dmy(info.get("date_of_fs", "")))
         self.ed_currency.setText(info.get("currency", "INR"))
         self.cb_unit.setCurrentText(info.get("reporting_unit", "Rupees"))
         self.ed_prev_fy.setText(info.get("previous_fy", ""))
@@ -236,6 +237,7 @@ class EntityInfoPage(QWidget):
             "serial_no", "name", "designation", "pan", "address", "psr_percent",
             "capital_opening", "current_opening", "capital_introduced", "withdrawals",
             "remuneration", "interest_on_capital", "capital_closing", "current_closing",
+            "prev_capital_closing",
         ]
         for r, p in enumerate(partners):
             for c, k in enumerate(keys):
@@ -255,7 +257,7 @@ class EntityInfoPage(QWidget):
         self.ed_ca_udin.setText(aud.get("udin", ""))
         self.ed_ca_partner.setText(aud.get("signing_partner", ""))
         self.ed_ca_place.setText(aud.get("place_of_signing", ""))
-        self.ed_ca_date.setText(aud.get("date_of_signing", ""))
+        self.ed_ca_date.setText(format_date_dmy(aud.get("date_of_signing", "")))
 
     def _load_auditor_profile(self):
         prof = self.cb_aud_profile.currentData()
@@ -272,7 +274,7 @@ class EntityInfoPage(QWidget):
         self.ed_ca_udin.setText(prof.get("udin", ""))
         self.ed_ca_partner.setText(prof.get("signing_partner", ""))
         self.ed_ca_place.setText(prof.get("place_of_signing", ""))
-        self.ed_ca_date.setText(prof.get("date_of_signing", ""))
+        self.ed_ca_date.setText(format_date_dmy(prof.get("date_of_signing", "")))
 
     def _save_auditor_profile(self):
         data = {
@@ -330,6 +332,7 @@ class EntityInfoPage(QWidget):
             "serial_no", "name", "designation", "pan", "address", "psr_percent",
             "capital_opening", "current_opening", "capital_introduced", "withdrawals",
             "remuneration", "interest_on_capital", "capital_closing", "current_closing",
+            "prev_capital_closing",
         ]
         for r in range(self.tbl_partners.rowCount()):
             row_dict = {}

@@ -300,6 +300,33 @@ CREATE TABLE IF NOT EXISTS as_applicability (
     updated_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS as_disclosures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fy_id INTEGER NOT NULL REFERENCES financial_years(id) ON DELETE CASCADE,
+    as_code TEXT NOT NULL,
+    as_name TEXT NOT NULL,
+    is_selected INTEGER DEFAULT 0,
+    disclosure_text_cy TEXT DEFAULT '',
+    disclosure_text_py TEXT DEFAULT '',
+    cy_amount TEXT DEFAULT '0.00',
+    py_amount TEXT DEFAULT '0.00',
+    updated_at TEXT DEFAULT (datetime('now','localtime')),
+    UNIQUE(fy_id, as_code)
+);
+
+CREATE TABLE IF NOT EXISTS note3_py_figures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fy_id INTEGER UNIQUE NOT NULL REFERENCES financial_years(id) ON DELETE CASCADE,
+    opening TEXT DEFAULT '0.00',
+    capital_introduced TEXT DEFAULT '0.00',
+    remuneration TEXT DEFAULT '0.00',
+    interest TEXT DEFAULT '0.00',
+    withdrawals TEXT DEFAULT '0.00',
+    share_of_profit TEXT DEFAULT '0.00',
+    closing TEXT DEFAULT '0.00',
+    updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS cash_flow_inputs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     fy_id INTEGER UNIQUE NOT NULL REFERENCES financial_years(id) ON DELETE CASCADE,

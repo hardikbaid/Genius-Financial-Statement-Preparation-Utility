@@ -2,7 +2,7 @@
 import json
 from typing import Any
 from app.db.database import DatabaseManager
-from app.models.enums import DEFAULT_ACCOUNTING_POLICIES, ENTITY_TERMINOLOGY_DEFAULTS, ICAI_CLASSIFICATIONS
+from app.models.enums import DEFAULT_ACCOUNTING_POLICIES, ENTITY_TERMINOLOGY_DEFAULTS, ICAI_CLASSIFICATIONS, ACCOUNTING_STANDARDS
 from app.engine.mapping_engine import suggest_classification
 from app.utils.decimal_utils import to_decimal
 from app.utils.workspace_fs import ensure_client_fy_folders
@@ -213,8 +213,8 @@ class Repository:
         self,
         client_id: int,
         fy_label: str,
-        start_date: str = "2025-04-01",
-        end_date: str = "2026-03-31",
+        start_date: str = "01-04-2025",
+        end_date: str = "31-03-2026",
         previous_fy_label: str = "2024-25",
         is_first_fs: bool = False,
         comparatives_applicable: bool = True,
@@ -1219,6 +1219,109 @@ class Repository:
                         d.get("extra_json", "{}"),
                     ),
                 )
+
+    def get_as_disclosures(self, fy_id: int) -> list[dict]:
+        """Return all AS 1 to AS 29 disclosure rows for an FY project."""
+        with self.db.transaction() as conn:
+            saved = {
+                r["as_code"]: dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM as_disclosures WHERE fy_id = ? ORDER BY id",
+                    (fy_id,),
+                ).fetchall()
+            }
+        result: list[dict] = []
+        for code, name in ACCOUNTING_STANDARDS:
+            if code in saved:
+                row = saved[code]
+                row["as_name"] = name
+                result.append(row)
+            else:
+                result.append({
+                    "fy_id": fy_id,
+                    "as_code": code,
+                    "as_name": name,
+                    "is_selected": 0,
+                    "disclosure_text_cy": "",
+                    "disclosure_text_py": "",
+                    "cy_amount": "0.00",
+                    "py_amount": "0.00",
+                })
+        return result
+
+    def save_as_disclosures(self, fy_id: int, items: list[dict[str, Any]]) -> None:
+        """Save AS 1 to AS 29 disclosure selections and details for both years."""
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM as_disclosures WHERE fy_id = ?", (fy_id,))
+            for d in items:
+                conn.execute(
+                    """
+                    INSERT INTO as_disclosures (
+                        fy_id, as_code, as_name, is_selected,
+                        disclosure_text_cy, disclosure_text_py, cy_amount, py_amount
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        fy_id,
+                        str(d["as_code"]).strip(),
+                        str(d["as_name"]).strip(),
+                        1 if d.get("is_selected") else 0,
+                        str(d.get("disclosure_text_cy", "")).strip(),
+                        str(d.get("disclosure_text_py", "")).strip(),
+                        str(to_decimal(d.get("cy_amount", "0.00"))),
+                        str(to_decimal(d.get("py_amount", "0.00"))),
+                    ),
+                )
+        active_cnt = len(self.get_active_as_disclosures(fy_id))
+        self.log_audit("AS Disclosures Saved", f"Saved AS 1–29 disclosures ({active_cnt} active)", fy_id=fy_id)
+
+    def get_active_as_disclosures(self, fy_id: int) -> list[dict]:
+        """Return only AS disclosures that are selected AND have information filled up."""
+        active: list[dict] = []
+        for r in self.get_as_disclosures(fy_id):
+            if not r.get("is_selected"):
+                continue
+            has_text = bool(str(r.get("disclosure_text_cy", "")).strip() or str(r.get("disclosure_text_py", "")).strip())
+            has_amt = to_decimal(r.get("cy_amount", "0.00")) != 0 or to_decimal(r.get("py_amount", "0.00")) != 0
+            if has_text or has_amt:
+                active.append(r)
+        return active
+
+    def get_note3_py_figures(self, fy_id: int) -> dict | None:
+        """Return saved Note 3 Previous Year (PY) breakdown figures for an FY project."""
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM note3_py_figures WHERE fy_id = ?", (fy_id,)).fetchone()
+            return dict(row) if row else None
+
+    def save_note3_py_figures(self, fy_id: int, data: dict[str, Any]) -> None:
+        """Save Note 3 Previous Year (PY) breakdown figures and log audit."""
+        opening = str(to_decimal(data.get("opening", "0.00")))
+        intro = str(to_decimal(data.get("capital_introduced", "0.00")))
+        remun = str(to_decimal(data.get("remuneration", "0.00")))
+        interest = str(to_decimal(data.get("interest", "0.00")))
+        withdrawals = str(to_decimal(data.get("withdrawals", "0.00")))
+        share_of_profit = str(to_decimal(data.get("share_of_profit", "0.00")))
+        closing = str(to_decimal(data.get("closing", "0.00")))
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO note3_py_figures (
+                    fy_id, opening, capital_introduced, remuneration, interest,
+                    withdrawals, share_of_profit, closing, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))
+                ON CONFLICT(fy_id) DO UPDATE SET
+                    opening=excluded.opening,
+                    capital_introduced=excluded.capital_introduced,
+                    remuneration=excluded.remuneration,
+                    interest=excluded.interest,
+                    withdrawals=excluded.withdrawals,
+                    share_of_profit=excluded.share_of_profit,
+                    closing=excluded.closing,
+                    updated_at=datetime('now','localtime')
+                """,
+                (fy_id, opening, intro, remun, interest, withdrawals, share_of_profit, closing),
+            )
+        self.log_audit("Note 3 PY Updated", f"Updated Note 3 Previous Year figures (Closing: {closing})", fy_id=fy_id)
 
     def get_as_applicability(self, fy_id: int) -> dict | None:
         with self.db.transaction() as conn:

@@ -29,7 +29,7 @@ class AdjustmentsPage(QWidget):
 
         top_f = QHBoxLayout()
         self.ed_vno = QLineEdit("ADJ-001")
-        self.ed_date = QLineEdit("2026-03-31")
+        self.ed_date = QLineEdit("31-03-2026")
         self.cb_cat = QComboBox()
         self.cb_cat.addItems(ADJUSTMENT_CATEGORIES)
         self.cb_period = QComboBox()

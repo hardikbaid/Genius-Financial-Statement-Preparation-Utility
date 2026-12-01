@@ -3,7 +3,7 @@ import json
 import shutil
 from pathlib import Path
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QColor
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
     QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QLineEdit,
@@ -90,26 +90,59 @@ class FSPreviewPage(QWidget):
         self.tbl_pl = self._make_table(["Particulars", "Note", "Current Year", "Previous Year"])
         self.tbl_pl.cellDoubleClicked.connect(self._on_pl_trace)
 
-        self.txt_n1_3 = QTextEdit()
-        self.txt_n1_3.setReadOnly(True)
+        self.tab_n1_3 = QWidget()
+        n13_lay = QVBoxLayout(self.tab_n1_3)
+        n13_lay.setContentsMargins(6, 6, 6, 6)
+        self.txt_n1_2 = QTextEdit()
+        self.txt_n1_2.setReadOnly(True)
+        n13_lay.addWidget(self.txt_n1_2, 1)
+
+        n3_hdr_bar = QHBoxLayout()
+        self.lbl_n3_title = QLabel("<b>NOTE 3 – PARTNERS' FUNDS / CAPITAL ACCOUNT — 3a Owners'/Partners' Capital Account</b>")
+        self.btn_save_n3_py = QPushButton("Save Note 3 Previous Year Figures")
+        self.btn_save_n3_py.setProperty("primary", "true")
+        self.btn_save_n3_py.clicked.connect(self._save_note3_py)
+        n3_hdr_bar.addWidget(self.lbl_n3_title)
+        n3_hdr_bar.addStretch()
+        n3_hdr_bar.addWidget(self.btn_save_n3_py)
+        n13_lay.addLayout(n3_hdr_bar)
+
+        self.tbl_n3 = QTableWidget(0, 10)
+        self.tbl_n3.setHorizontalHeaderLabels([
+            "Sr. No.", "Name of Partner/ Proprietor/ Owner", "Share of profit/ (loss) (%)",
+            "Opening Balance", "Capital Introduced", "Remuneration", "Interest",
+            "Withdrawals", "Share of Profit / Loss", "Closing Balance",
+        ])
+        self.tbl_n3.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.tbl_n3.setAlternatingRowColors(True)
+        self.tbl_n3.itemChanged.connect(self._on_n3_py_cell_changed)
+        n13_lay.addWidget(self.tbl_n3, 1)
+
         self.tbl_n4_6 = self._make_table(["Note / Particulars", "Current Year", "Previous Year"])
         self.tbl_n7_10 = self._make_table(["Note / Particulars", "Current Year", "Previous Year"])
-        self.tbl_n11 = self._make_table(["Asset Class", "Open GB", "Additions", "Disposals", "Close GB", "Open Dep", "CY Dep", "Close Dep", "Net Block"])
+        self.tbl_n11 = self._make_table([
+            "Asset Class", "Open GB", "Additions", "Disposals", "Close GB",
+            "Open Dep", "CY Dep", "Close Dep", "Net Block (Current Year)", "Net Block (Previous Year)",
+        ])
         self.tbl_n12_18 = self._make_table(["Note / Particulars", "Current Year", "Previous Year"])
         self.tbl_n19_26 = self._make_table(["Note / Particulars", "Current Year", "Previous Year"])
         self.tbl_cf = self._make_table(["Particulars", "Current Year", "Previous Year"])
+        self.tbl_as_disc = self._make_table([
+            "AS Code", "Accounting Standard", "CY Disclosure", "PY Disclosure", "CY Amount", "PY Amount"
+        ])
         self.tbl_disc = self._make_table(["Category", "Title", "Details", "Current Year", "Previous Year"])
         self.tbl_anx = self._make_table(["Annexure / Ledger Particulars", "Source", "Current Year", "Previous Year"])
 
         self.tabs.addTab(self.tbl_bs, "Balance Sheet")
         self.tabs.addTab(self.tbl_pl, "Statement of P&L")
         self.tabs.addTab(self.tbl_cf, "Cash Flow Statement")
-        self.tabs.addTab(self.txt_n1_3, "Notes 1–3")
+        self.tabs.addTab(self.tab_n1_3, "Notes 1–3")
         self.tabs.addTab(self.tbl_n4_6, "Notes 4–6")
         self.tabs.addTab(self.tbl_n7_10, "Notes 7–10")
         self.tabs.addTab(self.tbl_n11, "Note 11 (PPE)")
         self.tabs.addTab(self.tbl_n12_18, "Notes 12–18")
         self.tabs.addTab(self.tbl_n19_26, "Notes 19–26")
+        self.tabs.addTab(self.tbl_as_disc, "AS Disclosures (AS 1–29)")
         self.tabs.addTab(self.tbl_disc, "Additional Disclosures")
         self.tabs.addTab(self.tbl_anx, "Annexures (Ledger-wise)")
         layout.addWidget(self.tabs, 1)
@@ -129,9 +162,9 @@ class FSPreviewPage(QWidget):
     def _zoom(self, delta: int):
         self._font_pt = max(7, min(16, self._font_pt + delta))
         f = QFont("Segoe UI", self._font_pt)
-        for tbl in (self.tbl_bs, self.tbl_pl, self.tbl_n4_6, self.tbl_n7_10, self.tbl_n11, self.tbl_n12_18, self.tbl_n19_26, self.tbl_cf, self.tbl_disc):
+        for tbl in (self.tbl_bs, self.tbl_pl, self.tbl_n3, self.tbl_n4_6, self.tbl_n7_10, self.tbl_n11, self.tbl_n12_18, self.tbl_n19_26, self.tbl_cf, self.tbl_as_disc, self.tbl_disc):
             tbl.setFont(f)
-        self.txt_n1_3.setFont(f)
+        self.txt_n1_2.setFont(f)
 
     def _highlight_search(self, text: str):
         q = text.strip().lower()
@@ -198,24 +231,33 @@ class FSPreviewPage(QWidget):
             pl_rows.append((lbl, r["note"], self._f(r["cy"]), self._f(r["py"]), is_b, r.get("orig_note", r["note"])))
         self._fill_4col(self.tbl_pl, pl_rows)
 
-        # Populate Notes 1-3 text
+        # Populate Notes 1-2 HTML & Interactive Note 3 Table (with editable Previous Year row)
         n1, n2, n3 = notes["1"], notes["2"], notes["3"]
         html = f"<h3>{n1['title']}</h3><p><b>{n1['entity_name']}</b> ({n1['entity_type']})<br/>{n1['principal_activity']}<br/>{n1['address']}<br/>{n1['narrative']}</p>"
         html += f"<h3>{n2['title']}</h3>"
         for p in n2["policies"]:
             html += f"<p><b>{p['heading']}:</b> {p['policy_text']}</p>"
-        html += f"<h3>{n3['title']} — 3a Owners'/Partners' Capital Account</h3>"
+        self.txt_n1_2.setHtml(html)
+
+        self.lbl_n3_title.setText(f"<b>{n3['title']} — 3a Owners'/Partners' Capital Account</b> (Previous Year row is editable)")
+        self.tbl_n3.blockSignals(True)
         if n3["partners"]:
-            html += "<table border='1' cellspacing='0' cellpadding='4' width='100%'><tr style='background:#1B2A4A;color:white;'>"
-            for h in [
-                "Sr. No.", "Name of Partner/ Proprietor/ Owner", "Share of profit/ (loss) (%)",
-                "Opening Balance", "Capital Introduced", "Remuneration", "Interest",
-                "Withdrawals", "Share of Profit / Loss", "Closing Balance",
-            ]:
-                html += f"<th>{h}</th>"
-            html += "</tr>"
+            partners = n3["partners"]
+            self.tbl_n3.setRowCount(len(partners) + 2)
+            bold_f = QFont("Segoe UI", self._font_pt, QFont.Weight.Bold)
             tot_op = tot_in = tot_rm = tot_it = tot_wd = tot_pr = tot_cl = ZERO
-            for idx_p, p in enumerate(n3["partners"], start=1):
+
+            def _ro_item(text: str, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, bold: bool = False, bg: str | None = None) -> QTableWidgetItem:
+                it = QTableWidgetItem(text)
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                it.setTextAlignment(align)
+                if bold:
+                    it.setFont(bold_f)
+                if bg:
+                    it.setBackground(QColor(bg))
+                return it
+
+            for idx_p, p in enumerate(partners):
                 op = to_decimal(p["capital_opening"])
                 intro = to_decimal(p["capital_introduced"])
                 rem = to_decimal(p["remuneration"])
@@ -224,28 +266,36 @@ class FSPreviewPage(QWidget):
                 prof = to_decimal(p["share_of_profit"])
                 cl = op + intro + rem + intr + prof - wd
                 tot_op += op; tot_in += intro; tot_rm += rem; tot_it += intr; tot_wd += wd; tot_pr += prof; tot_cl += cl
-                html += (
-                    f"<tr><td align='center'>{p.get('serial_no', idx_p)}</td><td>{p['name']}</td>"
-                    f"<td align='center'>{p['psr_percent']}%</td>"
-                    f"<td align='right'>{format_indian_number(op, show_zero_as_dash=True)}</td>"
-                    f"<td align='right'>{format_indian_number(intro, show_zero_as_dash=True)}</td>"
-                    f"<td align='right'>{format_indian_number(rem, show_zero_as_dash=True)}</td>"
-                    f"<td align='right'>{format_indian_number(intr, show_zero_as_dash=True)}</td>"
-                    f"<td align='right'>{format_indian_number(wd, show_zero_as_dash=True)}</td>"
-                    f"<td align='right'>{format_indian_number(prof, show_zero_as_dash=True)}</td>"
-                    f"<td align='right'><b>{format_indian_number(cl, show_zero_as_dash=True)}</b></td></tr>"
-                )
-            html += (
-                f"<tr style='background:#F1F5F9;font-weight:bold;'><td></td><td>Total</td><td></td>"
-                f"<td align='right'>{format_indian_number(tot_op, show_zero_as_dash=True)}</td>"
-                f"<td align='right'>{format_indian_number(tot_in, show_zero_as_dash=True)}</td>"
-                f"<td align='right'>{format_indian_number(tot_rm, show_zero_as_dash=True)}</td>"
-                f"<td align='right'>{format_indian_number(tot_it, show_zero_as_dash=True)}</td>"
-                f"<td align='right'>{format_indian_number(tot_wd, show_zero_as_dash=True)}</td>"
-                f"<td align='right'>{format_indian_number(tot_pr, show_zero_as_dash=True)}</td>"
-                f"<td align='right'>{format_indian_number(tot_cl, show_zero_as_dash=True)}</td></tr></table>"
-            )
-        self.txt_n1_3.setHtml(html)
+                self.tbl_n3.setItem(idx_p, 0, _ro_item(str(p.get("serial_no", idx_p + 1)), Qt.AlignmentFlag.AlignCenter))
+                self.tbl_n3.setItem(idx_p, 1, _ro_item(p["name"], Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter))
+                self.tbl_n3.setItem(idx_p, 2, _ro_item(f"{p['psr_percent']}%", Qt.AlignmentFlag.AlignCenter))
+                for c_i, val in enumerate((op, intro, rem, intr, wd, prof), start=3):
+                    self.tbl_n3.setItem(idx_p, c_i, _ro_item(format_indian_number(val, show_zero_as_dash=True)))
+                self.tbl_n3.setItem(idx_p, 9, _ro_item(format_indian_number(cl, show_zero_as_dash=True), bold=True))
+
+            tr_idx = len(partners)
+            self.tbl_n3.setItem(tr_idx, 0, _ro_item("", Qt.AlignmentFlag.AlignCenter, bold=True, bg="#F1F5F9"))
+            self.tbl_n3.setItem(tr_idx, 1, _ro_item("Total", Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, bold=True, bg="#F1F5F9"))
+            self.tbl_n3.setItem(tr_idx, 2, _ro_item("", Qt.AlignmentFlag.AlignCenter, bold=True, bg="#F1F5F9"))
+            for c_i, val in enumerate((tot_op, tot_in, tot_rm, tot_it, tot_wd, tot_pr, tot_cl), start=3):
+                self.tbl_n3.setItem(tr_idx, c_i, _ro_item(format_indian_number(val, show_zero_as_dash=True), bold=True, bg="#F1F5F9"))
+
+            py_idx = len(partners) + 1
+            py_sum = n3.get("py_summary", {})
+            self.tbl_n3.setItem(py_idx, 0, _ro_item("", Qt.AlignmentFlag.AlignCenter, bold=True, bg="#FEF9C3"))
+            self.tbl_n3.setItem(py_idx, 1, _ro_item("Previous Year (PY)", Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, bold=True, bg="#FEF9C3"))
+            self.tbl_n3.setItem(py_idx, 2, _ro_item("", Qt.AlignmentFlag.AlignCenter, bold=True, bg="#FEF9C3"))
+            py_keys = ("opening", "capital_introduced", "remuneration", "interest", "withdrawals", "share_of_profit", "closing")
+            for c_i, k in enumerate(py_keys, start=3):
+                val = to_decimal(py_sum.get(k, ZERO))
+                it = QTableWidgetItem(f"{val:.2f}")
+                it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                it.setFont(bold_f)
+                it.setBackground(QColor("#FEF9C3"))
+                self.tbl_n3.setItem(py_idx, c_i, it)
+        else:
+            self.tbl_n3.setRowCount(0)
+        self.tbl_n3.blockSignals(False)
 
         # Populate Notes 4-6, 7-10, 12-18, 19-26
         self._fill_notes_table(self.tbl_n4_6, notes, ["4", "5", "6"])
@@ -258,19 +308,38 @@ class FSPreviewPage(QWidget):
         cwip = notes["11"].get("cwip_schedule", {})
         n11_rows = []
         for bucket in (sched["tangible_by_class"], sched["intangible_by_class"]):
+            if not bucket:
+                continue
+            t_ogb = t_add = t_disp = t_cgb = t_odep = t_cdep = t_cldep = t_nb_cy = t_nb_py = ZERO
             for cls_name, v in bucket.items():
+                ogb = to_decimal(v["opening_gross_block"])
+                add = to_decimal(v["additions"])
+                disp = to_decimal(v["disposals"])
+                cgb = to_decimal(v["closing_gross_block"])
+                odep = to_decimal(v["opening_acc_dep"])
+                cdep = to_decimal(v["current_year_dep"])
+                cldep = to_decimal(v["closing_acc_dep"])
+                nb_cy = cgb - cldep
+                nb_py = ogb - odep
+                t_ogb += ogb; t_add += add; t_disp += disp; t_cgb += cgb
+                t_odep += odep; t_cdep += cdep; t_cldep += cldep
+                t_nb_cy += nb_cy; t_nb_py += nb_py
                 n11_rows.append([
-                    cls_name, self._f(v["opening_gross_block"]), self._f(v["additions"]),
-                    self._f(v["disposals"]), self._f(v["closing_gross_block"]),
-                    self._f(v["opening_acc_dep"]), self._f(v["current_year_dep"]),
-                    self._f(v["closing_acc_dep"]), self._f(v["closing_net_block"]),
+                    cls_name, self._f(ogb), self._f(add),
+                    self._f(disp), self._f(cgb),
+                    self._f(odep), self._f(cdep),
+                    self._f(cldep), self._f(nb_cy), self._f(nb_py),
                 ])
-        n11_rows.append(["", "", "", "", "", "", "", "", ""])
-        n11_rows.append(["Capital Work in Progress", "Current Year", "Previous Year", "", "", "", "", "", ""])
-        n11_rows.append(["Opening Balance", self._f(cwip.get("opening_cy")), self._f(cwip.get("opening_py")), "", "", "", "", "", ""])
-        n11_rows.append(["Add: Additions during the year", self._f(cwip.get("additions_cy")), self._f(cwip.get("additions_py")), "", "", "", "", "", ""])
-        n11_rows.append(["Less: Capitalized during the year", self._f(cwip.get("capitalized_cy")), self._f(cwip.get("capitalized_py")), "", "", "", "", "", ""])
-        n11_rows.append(["Closing Balance", self._f(cwip.get("closing_cy")), self._f(cwip.get("closing_py")), "", "", "", "", "", ""])
+            n11_rows.append([
+                "Total", self._f(t_ogb), self._f(t_add), self._f(t_disp), self._f(t_cgb),
+                self._f(t_odep), self._f(t_cdep), self._f(t_cldep), self._f(t_nb_cy), self._f(t_nb_py),
+            ])
+        n11_rows.append(["", "", "", "", "", "", "", "", "", ""])
+        n11_rows.append(["Capital Work in Progress", "Current Year", "Previous Year", "", "", "", "", "", "", ""])
+        n11_rows.append(["Opening Balance", self._f(cwip.get("opening_cy")), self._f(cwip.get("opening_py")), "", "", "", "", "", "", ""])
+        n11_rows.append(["Add: Additions during the year", self._f(cwip.get("additions_cy")), self._f(cwip.get("additions_py")), "", "", "", "", "", "", ""])
+        n11_rows.append(["Less: Capitalized during the year", self._f(cwip.get("capitalized_cy")), self._f(cwip.get("capitalized_py")), "", "", "", "", "", "", ""])
+        n11_rows.append(["Closing Balance", self._f(cwip.get("closing_cy")), self._f(cwip.get("closing_py")), "", "", "", "", "", "", ""])
         self.tbl_n11.setRowCount(len(n11_rows))
         for r, vals in enumerate(n11_rows):
             for c, val in enumerate(vals):
@@ -288,6 +357,17 @@ class FSPreviewPage(QWidget):
                 self.tbl_cf.setItem(r, 2, QTableWidgetItem(self._f(cr["py"])))
         else:
             self.tbl_cf.setRowCount(0)
+
+        # AS Disclosures (AS 1 to AS 29) — only selected & filled
+        as_discs = fs.get("as_disclosures", [])
+        self.tbl_as_disc.setRowCount(len(as_discs))
+        for r, ad in enumerate(as_discs):
+            self.tbl_as_disc.setItem(r, 0, QTableWidgetItem(ad["as_code"]))
+            self.tbl_as_disc.setItem(r, 1, QTableWidgetItem(ad["as_name"]))
+            self.tbl_as_disc.setItem(r, 2, QTableWidgetItem(ad.get("disclosure_text_cy", "")))
+            self.tbl_as_disc.setItem(r, 3, QTableWidgetItem(ad.get("disclosure_text_py", "")))
+            self.tbl_as_disc.setItem(r, 4, QTableWidgetItem(self._f(ad.get("cy_amount"))))
+            self.tbl_as_disc.setItem(r, 5, QTableWidgetItem(self._f(ad.get("py_amount"))))
 
         # Disclosures
         discs = bundle["disclosures"]
@@ -407,3 +487,45 @@ class FSPreviewPage(QWidget):
             shutil.copy2(path, dest)
         self.ctx.repo.add_working_paper(self.ctx.active_fy_id, note_ref or "General", Path(path).name, str(dest))
         QMessageBox.information(self, "Attached", f"Working paper saved to:\n{dest}")
+
+    def _on_n3_py_cell_changed(self, item: QTableWidgetItem):
+        py_idx = self.tbl_n3.rowCount() - 1
+        if py_idx < 0 or item.row() != py_idx or item.column() < 3:
+            return
+        if item.column() in (3, 4, 5, 6, 7, 8):
+            try:
+                op = to_decimal(self.tbl_n3.item(py_idx, 3).text())
+                intro = to_decimal(self.tbl_n3.item(py_idx, 4).text())
+                rem = to_decimal(self.tbl_n3.item(py_idx, 5).text())
+                intr = to_decimal(self.tbl_n3.item(py_idx, 6).text())
+                wd = to_decimal(self.tbl_n3.item(py_idx, 7).text())
+                prof = to_decimal(self.tbl_n3.item(py_idx, 8).text())
+                cl = op + intro + rem + intr - wd + prof
+                self.tbl_n3.blockSignals(True)
+                self.tbl_n3.item(py_idx, 9).setText(f"{cl:.2f}")
+                self.tbl_n3.blockSignals(False)
+            except Exception:
+                return
+        self._persist_note3_py(silent=True)
+
+    def _persist_note3_py(self, silent: bool = False):
+        fy_id = self.ctx.active_fy_id
+        py_idx = self.tbl_n3.rowCount() - 1
+        if not fy_id or py_idx < 0:
+            return
+        keys = ("opening", "capital_introduced", "remuneration", "interest", "withdrawals", "share_of_profit", "closing")
+        payload = {}
+        for c_i, k in enumerate(keys, start=3):
+            it = self.tbl_n3.item(py_idx, c_i)
+            try:
+                payload[k] = str(to_decimal(it.text().strip() if it else "0"))
+            except Exception:
+                if not silent:
+                    QMessageBox.warning(self, "Validation", f"Invalid numeric amount in Note 3 PY column '{k}'.")
+                return
+        self.ctx.repo.save_note3_py_figures(fy_id, payload)
+        self._bundle = self.ctx.compute_fs()
+
+    def _save_note3_py(self):
+        self._persist_note3_py(silent=False)
+        QMessageBox.information(self, "Saved", "Note 3 Previous Year figures saved and updated for Preview, PDF & Excel exports.")

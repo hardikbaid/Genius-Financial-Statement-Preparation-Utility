@@ -28,6 +28,8 @@ class FinancialStatementEngine:
         disclosures: list[dict[str, Any]],
         as_app: dict[str, Any] | None = None,
         cwip_schedule: dict[str, Any] | None = None,
+        as_disclosures: list[dict[str, Any]] | None = None,
+        note3_py: dict[str, Any] | None = None,
     ):
         self.entity_info = entity_info or {}
         self.owners_partners = owners_partners or []
@@ -40,6 +42,8 @@ class FinancialStatementEngine:
         self.disclosures = disclosures or []
         self.as_app = as_app or {}
         self.cwip_schedule = cwip_schedule or {}
+        self.as_disclosures = as_disclosures or []
+        self.note3_py = note3_py or {}
 
     def generate(self) -> dict[str, Any]:
         # 1. Build Adjusted Trial Balance (preserving original TB untouched)
@@ -422,6 +426,15 @@ class FinancialStatementEngine:
 
         annexures = self._build_annexures(active_notes)
 
+        active_as_disclosures: list[dict[str, Any]] = []
+        for ad in self.as_disclosures:
+            if not ad.get("is_selected"):
+                continue
+            has_txt = bool(str(ad.get("disclosure_text_cy", "")).strip() or str(ad.get("disclosure_text_py", "")).strip())
+            has_amt = to_decimal(ad.get("cy_amount", "0.00")) != ZERO or to_decimal(ad.get("py_amount", "0.00")) != ZERO
+            if has_txt or has_amt:
+                active_as_disclosures.append(ad)
+
         return {
             "adjusted_tb": adjusted_lines,
             "balance_sheet": balance_sheet,
@@ -429,6 +442,7 @@ class FinancialStatementEngine:
             "notes": notes,
             "active_notes": active_notes,
             "note_map": note_map,
+            "as_disclosures": active_as_disclosures,
             "annexures": annexures,
             "inventory_summary": inv_summary,
             "far_schedule": far_schedule,
@@ -456,12 +470,66 @@ class FinancialStatementEngine:
             base_title = nobj.get("title", f"Note {new_k}")
             if "–" in base_title:
                 base_title = base_title.split("–", 1)[1].strip()
+            # Build Note header-wise groups with sub-totals
+            groups: list[dict[str, Any]] = []
+            if orig_k == "3":
+                if nobj.get("lines_3a"):
+                    l3a = nobj["lines_3a"]
+                    groups.append({
+                        "header": "Owners'/Partners' Capital Account",
+                        "lines": l3a,
+                        "subtotal_cy": sum((to_decimal(x.get("cy")) for x in l3a), ZERO),
+                        "subtotal_py": sum((to_decimal(x.get("py")) for x in l3a), ZERO),
+                    })
+                if nobj.get("lines_3b"):
+                    l3b = nobj["lines_3b"]
+                    groups.append({
+                        "header": "Owners'/Partners' Current Account",
+                        "lines": l3b,
+                        "subtotal_cy": sum((to_decimal(x.get("cy")) for x in l3b), ZERO),
+                        "subtotal_py": sum((to_decimal(x.get("py")) for x in l3b), ZERO),
+                    })
+            elif orig_k == "9":
+                msme_l = [x for x in lines if x.get("classification") == "Trade Payables - MSME"]
+                oth_l = [x for x in lines if x.get("classification") != "Trade Payables - MSME"]
+                if msme_l:
+                    groups.append({
+                        "header": "Total outstanding dues of micro, small and medium enterprises",
+                        "lines": msme_l,
+                        "subtotal_cy": sum((to_decimal(x.get("cy")) for x in msme_l), ZERO),
+                        "subtotal_py": sum((to_decimal(x.get("py")) for x in msme_l), ZERO),
+                    })
+                if oth_l:
+                    groups.append({
+                        "header": "Total outstanding dues of creditors other than micro, small and medium enterprises",
+                        "lines": oth_l,
+                        "subtotal_cy": sum((to_decimal(x.get("cy")) for x in oth_l), ZERO),
+                        "subtotal_py": sum((to_decimal(x.get("py")) for x in oth_l), ZERO),
+                    })
+            else:
+                for nr in nobj.get("rows", []):
+                    if nr.get("ledgers"):
+                        groups.append({
+                            "header": nr["label"],
+                            "lines": nr["ledgers"],
+                            "subtotal_cy": nr["cy"],
+                            "subtotal_py": nr["py"],
+                        })
+            if not groups:
+                groups.append({
+                    "header": base_title,
+                    "lines": lines,
+                    "subtotal_cy": tot_cy,
+                    "subtotal_py": tot_py,
+                })
+
             annexures.append({
                 "annexure_no": f"Annexure {seq}",
                 "note_ref": new_k,
                 "orig_note": orig_k,
                 "title": f"ANNEXURE {seq} (Ref: Note {new_k}) – LEDGER-WISE DETAILS OF {base_title}",
                 "lines": lines,
+                "groups": groups,
                 "total_cy": tot_cy,
                 "total_py": tot_py,
             })
@@ -508,12 +576,39 @@ class FinancialStatementEngine:
         inv_summary: dict[str, Any],
         far_schedule: dict[str, Any],
     ) -> tuple[list[tuple[str, str, dict[str, Any]]], dict[str, str]]:
-        """Filter out blank notes and renumber succeeding notes sequentially (1..N)."""
+        """Filter out blank notes and renumber succeeding notes sequentially (1..N) in FS appearance order."""
+        ordered_orig: list[str] = ["1", "2"]
+        seen: set[str] = {"1", "2"}
+
+        for sec in ("owners_funds", "non_current_liabilities", "current_liabilities", "non_current_assets", "current_assets"):
+            for item in balance_sheet.get(sec, []):
+                if item.get("is_header"):
+                    continue
+                if to_decimal(item.get("cy")) == ZERO and to_decimal(item.get("py")) == ZERO:
+                    continue
+                base = str(item.get("note", "")).split("(")[0].strip()
+                if base.isdigit() and base not in seen:
+                    seen.add(base)
+                    ordered_orig.append(base)
+
+        for row in profit_and_loss.get("rows", []):
+            if to_decimal(row.get("cy")) == ZERO and to_decimal(row.get("py")) == ZERO:
+                continue
+            base = str(row.get("note", "")).split("(")[0].strip()
+            if base.isdigit() and base not in seen:
+                seen.add(base)
+                ordered_orig.append(base)
+
+        for i in range(1, 27):
+            k = str(i)
+            if k not in seen:
+                seen.add(k)
+                ordered_orig.append(k)
+
         note_map: dict[str, str] = {}
         active_notes: list[tuple[str, str, dict[str, Any]]] = []
         seq = 1
-        for i in range(1, 27):
-            old_k = str(i)
+        for old_k in ordered_orig:
             nobj = notes.get(old_k)
             if not nobj:
                 continue
@@ -626,6 +721,9 @@ class FinancialStatementEngine:
                 share_profit = (net_profit_cy * psr / Decimal("100")).quantize(Decimal("0.01"))
             cap_close = cap_open + cap_intro
             cur_close = cur_open + remun + int_cap + share_profit - withdrawals
+            prev_cap_close = to_decimal(p.get("prev_capital_closing"))
+            if prev_cap_close == ZERO and cap_open != ZERO:
+                prev_cap_close = cap_open
             result.append({
                 "serial_no": p.get("serial_no", 1),
                 "name": p.get("name", ""),
@@ -640,7 +738,7 @@ class FinancialStatementEngine:
                 "share_of_profit": share_profit,
                 "withdrawals": withdrawals,
                 "current_closing": cur_close,
-                "prev_capital_closing": to_decimal(p.get("prev_capital_closing")),
+                "prev_capital_closing": prev_cap_close,
                 "prev_current_closing": to_decimal(p.get("prev_current_closing")),
             })
         return result
@@ -769,6 +867,33 @@ class FinancialStatementEngine:
             "3": {
                 "title": f"NOTE 3 – {term_upper} / CAPITAL ACCOUNT",
                 "partners": note3_partners,
+                "py_summary": {
+                    "opening": to_decimal(self.note3_py.get("opening")),
+                    "capital_introduced": to_decimal(self.note3_py.get("capital_introduced")),
+                    "remuneration": to_decimal(self.note3_py.get("remuneration")),
+                    "interest": to_decimal(self.note3_py.get("interest")),
+                    "withdrawals": to_decimal(self.note3_py.get("withdrawals")),
+                    "share_of_profit": to_decimal(self.note3_py.get("share_of_profit")),
+                    "closing": (
+                        to_decimal(self.note3_py.get("closing"))
+                        if to_decimal(self.note3_py.get("closing")) != ZERO
+                        else (
+                            (
+                                to_decimal(self.note3_py.get("opening"))
+                                + to_decimal(self.note3_py.get("capital_introduced"))
+                                + to_decimal(self.note3_py.get("remuneration"))
+                                + to_decimal(self.note3_py.get("interest"))
+                                - to_decimal(self.note3_py.get("withdrawals"))
+                                + to_decimal(self.note3_py.get("share_of_profit"))
+                            )
+                            if any(
+                                to_decimal(self.note3_py.get(k)) != ZERO
+                                for k in ("opening", "capital_introduced", "remuneration", "interest", "withdrawals", "share_of_profit")
+                            )
+                            else sum((p["prev_capital_closing"] for p in note3_partners), ZERO)
+                        )
+                    ),
+                },
                 "lines_3a": note_lines("3(a)", normal_dr=False) + (
                     [{"ledger_name": "Net Profit/(Loss) for the Year credited to Capital Account", "classification": "Owners' Capital Account", "source": "Statement of P&L", "cy": pl["net_profit_cy"], "py": pl["net_profit_py"]}]
                     if self.entity_info.get("entity_type", "Proprietorship") in (

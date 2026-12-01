@@ -63,7 +63,7 @@ class BackupRestorePage(QWidget):
         if not dest:
             return
         zip_path = self.mgr.create_full_backup(Path(dest))
-        now_s = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now_s = datetime.now().strftime("%d-%m-%Y %H:%M:%S")
         self.ctx.repo.set_setting("last_backup_at", now_s)
         self.ctx.repo.log_audit("Backup Created", f"Full backup created at {zip_path}")
         self.refresh()

@@ -29,8 +29,10 @@ def _aggregate_by_particulars(
     default_label: str,
 ) -> list[dict[str, Any]]:
     totals: dict[str, dict[str, Decimal]] = {p: {"cy": ZERO, "py": ZERO} for p in ordered_particulars}
+    grouped_ledgers: dict[str, list[dict[str, Any]]] = {p: [] for p in ordered_particulars}
     if default_label not in totals:
         totals[default_label] = {"cy": ZERO, "py": ZERO}
+        grouped_ledgers[default_label] = []
 
     import re
     def _strip_pfx(s: str) -> str:
@@ -49,8 +51,10 @@ def _aggregate_by_particulars(
             p = _match_subhead(ln["ledger_name"], ln.get("classification", ""), rules, default_label)
         if p not in totals:
             totals[p] = {"cy": ZERO, "py": ZERO}
+            grouped_ledgers[p] = []
         totals[p]["cy"] += to_decimal(ln.get("cy"))
         totals[p]["py"] += to_decimal(ln.get("py"))
+        grouped_ledgers[p].append(ln)
 
     seen: set[str] = set()
     rows = []
@@ -58,10 +62,10 @@ def _aggregate_by_particulars(
         seen.add(p)
         cy, py = totals[p]["cy"], totals[p]["py"]
         if cy != ZERO or py != ZERO:
-            rows.append({"label": strip_note_prefix(p), "cy": cy, "py": py})
+            rows.append({"label": strip_note_prefix(p), "cy": cy, "py": py, "ledgers": grouped_ledgers[p]})
     for p, vals in totals.items():
         if p not in seen and (vals["cy"] != ZERO or vals["py"] != ZERO):
-            rows.append({"label": strip_note_prefix(p), "cy": vals["cy"], "py": vals["py"]})
+            rows.append({"label": strip_note_prefix(p), "cy": vals["cy"], "py": vals["py"], "ledgers": grouped_ledgers[p]})
     return rows
 
 
